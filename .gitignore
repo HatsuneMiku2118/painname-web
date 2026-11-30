@@ -24,6 +24,7 @@ eval/scenarios.jsonl
 /.alipay-sandbox.json
 /.alipay-sandbox.*
 db.url
+base.url
 alipay.appid
 alipay.private
 alipay.public

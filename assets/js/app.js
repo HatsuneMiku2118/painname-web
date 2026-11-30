@@ -912,7 +912,10 @@
     }).catch(function () { /* 失败时退回本地免费投影 */ });
   }
 
+  let unlockPending = false;
+
   function startUnlock() {
+    if (unlockPending) return;
     if (!Auth) {
       toast('账号服务未加载，请刷新页面');
       return;
@@ -926,6 +929,7 @@
       Auth.login();
       return;
     }
+    unlockPending = true;
     Auth.createOrder().then(function (res) {
       if (res && res.payUrl) {
         location.href = res.payUrl;
@@ -945,7 +949,17 @@
         Auth.login();
         return;
       }
+      if (code === 'RATE_LIMITED') {
+        toast('操作太频繁，请等几分钟再试');
+        return;
+      }
+      if (code === 'PAY_UNAVAILABLE' || code === 'SERVICE_DEGRADED') {
+        toast('支付服务暂时不可用，稍后再试');
+        return;
+      }
       toast('暂时无法下单，请稍后再试');
+    }).finally(function () {
+      unlockPending = false;
     });
   }
 

@@ -51,7 +51,7 @@ function readLocalFile(name) {
 }
 
 const DB_URL = (process.env.DATABASE_URL || readLocalFile('db.url')).trim();
-const PUBLIC_BASE = (process.env.BASE_URL || '').replace(/\/+$/, '');
+const PUBLIC_BASE = (process.env.BASE_URL || readLocalFile('base.url') || '').replace(/\/+$/, '');
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
 
 // 本地密钥文件（模板已生成，填写后生效；环境变量优先级更高）
@@ -80,15 +80,20 @@ function loadSandboxConfig() {
 
 const ALIPAY_ENV = process.env.ALIPAY_ENV ||
   ((process.env.ALIPAY_APP_ID || LOCAL_APP_ID_OK) ? 'production' : 'sandbox');
+// 本地密钥文件只在生产模式生效；沙箱模式必须用沙箱应用，避免把生产私钥和沙箱 appId 混用
+const useLocalKeys = ALIPAY_ENV === 'production';
 const sandbox = ALIPAY_ENV === 'sandbox' ? loadSandboxConfig() : null;
 const sandboxApp = (sandbox && Array.isArray(sandbox.appIds) && sandbox.appIds[0]) || null;
 
 alipay.configure({
   env: ALIPAY_ENV,
-  appId: process.env.ALIPAY_APP_ID || (LOCAL_APP_ID_OK ? LOCAL_APP_ID : '') || (sandboxApp && sandboxApp.appId) || '',
-  privateKey: process.env.ALIPAY_PRIVATE_KEY || (LOCAL_PRIVATE_OK ? LOCAL_PRIVATE_KEY : '') ||
+  appId: process.env.ALIPAY_APP_ID ||
+    (useLocalKeys && LOCAL_APP_ID_OK ? LOCAL_APP_ID : '') || (sandboxApp && sandboxApp.appId) || '',
+  privateKey: process.env.ALIPAY_PRIVATE_KEY ||
+    (useLocalKeys && LOCAL_PRIVATE_OK ? LOCAL_PRIVATE_KEY : '') ||
     (sandboxApp && (sandboxApp.appPrivatePkcsKey || sandboxApp.appPrivateKey)) || '',
-  publicKey: process.env.ALIPAY_PUBLIC_KEY || (LOCAL_PUBLIC_OK ? LOCAL_PUBLIC_KEY : '') ||
+  publicKey: process.env.ALIPAY_PUBLIC_KEY ||
+    (useLocalKeys && LOCAL_PUBLIC_OK ? LOCAL_PUBLIC_KEY : '') ||
     (sandboxApp && sandboxApp.alipayPublicKey) || '',
   sellerId: process.env.ALIPAY_SELLER_ID || (sandboxApp && sandboxApp.pid) || '',
   gateway: process.env.ALIPAY_GATEWAY ||
@@ -1128,9 +1133,11 @@ async function handleCreateOrder(req, res) {
   }
   if (payload.product && payload.product !== PRODUCT) return httpError(res, 400, 'UNKNOWN_PRODUCT');
 
+  // 连续点击时复用最近 10 分钟内未支付的订单，避免生成一堆重复订单
+  const open = await db.findOpenOrder(session.user.id, PRODUCT, 10);
   const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
-  const outTradeNo = 'PN' + stamp + crypto.randomBytes(4).toString('hex');
-  await db.createOrder(outTradeNo, session.user.id, PRODUCT, PRICE_CENTS);
+  const outTradeNo = open ? open.out_trade_no : ('PN' + stamp + crypto.randomBytes(4).toString('hex'));
+  if (!open) await db.createOrder(outTradeNo, session.user.id, PRODUCT, PRICE_CENTS);
 
   const payUrl = alipay.buildPagePayUrl({
     outTradeNo: outTradeNo,
